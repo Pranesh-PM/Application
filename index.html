@@ -1,0 +1,41 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo Selection</title><link rel="stylesheet" href="style.css"></head><body><div class="wrap" id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const sb=supabase.createClient(CFG.url,CFG.key),T=new URLSearchParams(location.search).get('t'),A=document.getElementById('app');
+let PW,D,sel=0;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const prev=p=>CFG.url+'/storage/v1/object/public/previews/'+p;
+A.innerHTML='<div class="card"><h2>Enter password</h2><div class="row"><input id="pw" type="password" placeholder="Password"><button class="p" id="go">Open</button></div><p id="e"></p></div>';
+document.getElementById('go').onclick=async()=>{
+ PW=document.getElementById('pw').value;
+ const {data,error}=await sb.rpc('open_folder',{t:T,pw:PW});
+ if(error)return document.getElementById('e').textContent=error.message;
+ D=data;sel=D.photos.filter(p=>p.liked).length;draw();
+};
+function draw(){
+ A.innerHTML=`<div class="top row"><h2 style="margin:0;flex:1">${esc(D.name)}</h2><b>${sel} / ${D.limit} selected</b></div>
+ <div class="grid">${D.photos.map(p=>`<div class="ph"><img loading="lazy" src="${prev(p.preview)}">
+ <button class="b" data-l="${p.id}">${p.liked?'❤️':'🤍'}</button>
+ ${D.download?`<button class="b" style="left:6px;right:auto" data-d="${p.id}">⬇</button>`:''}</div>`).join('')}</div>`;
+}
+A.onclick=async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.l){
+  const {data,error}=await sb.rpc('toggle_like',{t:T,pw:PW,pid:b.dataset.l});
+  if(error)return alert(error.message);
+  D.photos.find(p=>p.id===b.dataset.l).liked=data.liked;sel+=data.liked?1:-1;draw();
+ }
+ if(b.dataset.d){
+  b.disabled=true;
+  try{
+   const r=await fetch(CFG.server+'/download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({t:T,pw:PW,pid:b.dataset.d})});
+   if(!r.ok)throw Error(await r.text());
+   const m=/filename="?([^";]+)/.exec(r.headers.get('Content-Disposition')||''),a=document.createElement('a');
+   a.href=URL.createObjectURL(await r.blob());a.download=m?m[1]:'photo.jpg';a.click();
+  }catch(x){alert('Download unavailable: '+x.message)}
+  b.disabled=false;
+ }
+};
+</script></body></html>

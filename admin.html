@@ -1,0 +1,59 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin</title><link rel="stylesheet" href="style.css"></head><body><div class="wrap" id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const sb=supabase.createClient(CFG.url,CFG.key),A=document.getElementById('app');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const link=t=>location.href.split('?')[0].replace('admin.html','index.html')+'?t='+t;
+async function start(){
+ const {data}=await sb.auth.getSession();
+ if(!data.session)return A.innerHTML='<div class="card"><h2>Admin login</h2><div class="row"><input id="em" placeholder="Email"><input id="pw" type="password" placeholder="Password"><button class="p" onclick="login()">Login</button></div></div>';
+ load();
+}
+async function login(){
+ const {error}=await sb.auth.signInWithPassword({email:em.value,password:pw.value});
+ error?alert(error.message):start();
+}
+async function load(){
+ const {data:fs}=await sb.from('folders').select('*, photos(count), likes(count)').order('created_at',{ascending:false});
+ A.innerHTML=`<div class="row"><h2 style="flex:1">Admin</h2><button onclick="sb.auth.signOut().then(start)">Logout</button></div>
+ <div class="card"><b>New folder</b><div class="row"><input id="n" placeholder="Folder / client name"><input id="p" placeholder="Password">
+ <input id="s" type="number" value="20" title="Selection limit"><input id="u" type="number" value="100" title="Upload limit">
+ <button class="p" onclick="mk()">Create</button></div><small>Numbers: selection limit, upload limit</small></div>`+
+ fs.map(f=>`<div class="card"><b>${esc(f.name)}</b> — ${f.photos[0].count}/${f.upload_limit} uploaded, ${f.likes[0].count}/${f.selection_limit} selected
+ <div class="row"><input readonly value="${link(f.token)}" size="32"><button onclick="navigator.clipboard.writeText('${link(f.token)}')">Copy link</button></div>
+ <div class="row"><label>Select limit <input type="number" value="${f.selection_limit}" onchange="upd('${f.id}',{selection_limit:+this.value})"></label>
+ <label>Upload limit <input type="number" value="${f.upload_limit}" onchange="upd('${f.id}',{upload_limit:+this.value})"></label>
+ <label><input type="checkbox" ${f.download_enabled?'checked':''} onchange="upd('${f.id}',{download_enabled:this.checked})"> Download enabled</label></div>
+ <div class="row"><input type="file" accept="image/*" multiple onchange="upload('${f.id}',this.files)"><button onclick="picked('${f.id}')">Show selected files</button></div></div>`).join('');
+}
+async function mk(){
+ const {error}=await sb.rpc('create_folder',{n:n.value,pw:p.value,sel:+s.value,up:+u.value});
+ error?alert(error.message):load();
+}
+async function upd(id,v){const {error}=await sb.from('folders').update(v).eq('id',id);if(error)alert(error.message);load()}
+async function picked(id){
+ const {data}=await sb.from('likes').select('photos(file_name)').eq('folder_id',id);
+ prompt('Selected original files:',data.map(x=>x.photos.file_name.split('/')[1].slice(37)).join(', '));
+}
+async function upload(fid,files){
+ const tok=(await sb.auth.getSession()).data.session.access_token;
+ for(const file of files){
+  const id=crypto.randomUUID(),name=`${fid}/${id}-${file.name.replace(/[^\w.\-]/g,'_')}`,pp=`${fid}/${id}.jpg`;
+  const {data:row,error}=await sb.from('photos').insert({folder_id:fid,file_name:name,preview_path:pp}).select().single();
+  if(error){alert(error.message);break}
+  try{
+   const bm=await createImageBitmap(file),k=Math.min(1,1600/Math.max(bm.width,bm.height)),c=document.createElement('canvas');
+   c.width=bm.width*k;c.height=bm.height*k;c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
+   const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.8));
+   const u=await sb.storage.from('previews').upload(pp,blob,{contentType:'image/jpeg'});if(u.error)throw u.error;
+   const fd=new FormData();fd.append('name',name);fd.append('file',file);
+   const r=await fetch(CFG.server+'/upload',{method:'POST',headers:{Authorization:'Bearer '+tok},body:fd});
+   if(!r.ok)throw Error(await r.text());
+  }catch(e){await sb.from('photos').delete().eq('id',row.id);alert('Failed: '+file.name+' ('+e.message+')')}
+ }
+ load();
+}
+start();
+</script></body></html>
